@@ -1,9 +1,21 @@
+# Repository Files:
+```
+├── REAMDE.md
+├── tts_streamingV4.py             # Speech To Text avec thread, model wishper local chargé 'medium' 
+├── tts_streamingV5.py             # Version optimisé pour le matériel AMD
+├── record_audio.py                # Tester audio et créer des fichier de test
+├── benchmark.py                   # Comparaison des 2 versions
+├── hallucination_filter.json      # Fichier produit par https://github.com/Dadangdut33 en rapport avec l'issue de Whispher https://github.com/ggml-org/whisper.cpp/issues/2660
+└── requirements.txt               #
+```
 
-# VAD (Détection d'Activité Vocale)
+# Quelques Termes
+
+## VAD (Détection d'Activité Vocale)
 
 C'est une technique de traitement du signal audio servant à distinguer les segments contenant de la parole, du silence, du bruit de fond et tout autres sons ne correspondant pas à un énoncé verbal.
 
-# Speech-To-Text
+## Speech-To-Text
 
 Technique de reconnaissance vocal incluant le maintenant connu modèle WHISPER de OpenIA, permettant la transcription d'un contenu audio en son équivalent textuel.
 
