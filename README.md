@@ -19,12 +19,16 @@ C'est une technique de traitement du signal audio servant à distinguer les segm
 
 Technique de reconnaissance vocal incluant le maintenant connu modèle WHISPER de OpenIA, permettant la transcription d'un contenu audio en son équivalent textuel.
 
+# Pipeline
+
+<img width="912" height="676" alt="image" src="https://github.com/user-attachments/assets/c2a6457c-8bc1-40fe-9216-aa8f2cd2e0ac" />
+
 # Installation de whishper.cpp + Vulkan
 
 BUT & Contexte: 
-Je ne dispose de matériel Nvdia me permettant d'utiliser directement la techno CUDA de plus je suis sur une version iGPU d'une carte graphique AMD
+Je ne dispose de matériel Nvdia me permettant d'utiliser directement la techno CUDA de plus, je suis sur une version iGPU d'une carte graphique AMD
 
-En cherchant j'ai trouvé qu'il est possible d'Améliorer la vitesse de transcription par l'utilisation du SDK Vulkan + whisper.cpp.
+En cherchant, j'ai trouvé qu'il est possible d'Améliorer la vitesse de transcription par l'utilisation du SDK Vulkan + whisper.cpp.
 
 `faster-whisper` est une lib Python qui charge le modèle en mémoire directement, alors que whisper.cpp est un binaire C++ à part. 
 Le chemin le plus robuste sur Windows, plutôt que de se battre avec des bindings Python compilés à la main (... :( ), c'est de faire tourner whisper.cpp en mode serveur HTTP local, 
