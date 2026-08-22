@@ -276,5 +276,8 @@ Le chiffre qui compte le plus reste celui sur test_10s (proche de la taille rée
 
 # Modèle client/serveur via Websocket
 
+<img width="762" height="342" alt="image" src="https://github.com/user-attachments/assets/c67f96af-3b70-4783-a544-b783c797f19d" />
+
+
 ## Client + VAD / Serveur + Transcript
 Mon approche est l'économie de la bande passante pour un flux de 16kHz, mono, float32 = 16000 × 4 octets = 64 KB/s, soit environ 500 Kbps. Sur une connexion normale (fibre, 4G/5G correcte), c'est loin d'être énorme. Cependant si l'utilisateur reste silencieux ne serais-ce que 80% du temps, (cas réaliste dans une conversation), on gaspille effectivement 80% de cette bande passante pour rien. Sur du edge/mobile avec un forfait data limité, ou à grande échelle (des milliers d'utilisateurs simultanés côté serveur), ce n'est plus négligeable — cela devient un vrai coût, réseau et infra.
