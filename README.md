@@ -1,3 +1,32 @@
+# Avancement
+
+<table>
+	<tr>
+		<th>Project</th>
+		<th>Status</th>
+		<th>Completion</th>
+		<th>Keywords</th>
+	</tr>
+	<tr>
+		<td>
+			Time Series Forecasting with LLMs
+		</td>
+		<td>
+			Under developpment
+		</td>
+		<td>
+			60%
+		</td>
+		<td>
+			<ol>
+				<li>Large language model</li>
+				<li>Voice Activity Detection</li>
+				<li>Whisper</li>			
+			</ol>
+		</td>
+	</tr>
+</table>
+
 # Repository Files:
 ```
 ├── REAMDE.md
@@ -235,7 +264,6 @@ def transcription_thread(stop_event: threading.Event):
 	</tr>
 </table>
 
-```
 Sur 2 runs moyennés par taille (après exclusion du warm-up), on constate un saut de 10s→20s sur le CPU. L'échantillon étant faible cela pourrait être en partie du bruit de mesure (charge système fluctuante, throttling thermique de l'iGPU intégré qui partage son enveloppe thermique avec le CPU
 
 Observation: 
@@ -246,4 +274,7 @@ Observation:
 
 Le chiffre qui compte le plus reste celui sur test_10s (proche de la taille réelle de mes segments VAD) : RTF 1.57 → 0.34, soit le passage d'un pipeline qui accumule du retard en continu à un pipeline confortablement sous la barre du temps réel.
 
-```
+# Modèle client/serveur via Websocket
+
+## Client + VAD / Serveur + Transcript
+Mon approche est l'économie de la bande passante pour un flux de 16kHz, mono, float32 = 16000 × 4 octets = 64 KB/s, soit environ 500 Kbps. Sur une connexion normale (fibre, 4G/5G correcte), c'est loin d'être énorme. Cependant si l'utilisateur reste silencieux ne serais-ce que 80% du temps, (cas réaliste dans une conversation), on gaspille effectivement 80% de cette bande passante pour rien. Sur du edge/mobile avec un forfait data limité, ou à grande échelle (des milliers d'utilisateurs simultanés côté serveur), ce n'est plus négligeable — cela devient un vrai coût, réseau et infra.
