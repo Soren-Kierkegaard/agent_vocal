@@ -30,6 +30,9 @@
 # Repository Files:
 ```
 ├── REAMDE.md
+├── websockets
+	├── client_stream.py           # Version client du modèle tts_streaming
+	└── serveur_stream.py          # Version serveur du modèle tts_streaming
 ├── tts_streamingV4.py             # Speech To Text avec thread, model wishper local chargé 'medium' 
 ├── tts_streamingV5.py             # Version optimisé pour le matériel AMD
 ├── record_audio.py                # Tester audio et créer des fichier de test
