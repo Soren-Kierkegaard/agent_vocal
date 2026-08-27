@@ -15,7 +15,7 @@
 			Under developpment
 		</td>
 		<td>
-			60%
+			63%
 		</td>
 		<td>
 			<ol>
@@ -31,8 +31,10 @@
 ```
 ├── REAMDE.md
 ├── websockets
-	├── client_stream.py           # Version client du modèle tts_streaming
-	└── serveur_stream.py          # Version serveur du modèle tts_streaming
+	├── client_VAD.py              # Client avec modèle VAD silero
+	├── serveur_Transcript.py      # Serveur avec modèle de transcription
+	├── client_lite.py             # Version client avec un VAD légé basé sur l'énergie (lite)
+	└── serveur_vad_transcript.py  # Version serveur VAD Silero + Transcription (heavy)
 ├── tts_streamingV4.py             # Speech To Text avec thread, model wishper local chargé 'medium' 
 ├── tts_streamingV5.py             # Version optimisé pour le matériel AMD
 ├── record_audio.py                # Tester audio et créer des fichier de test
@@ -279,8 +281,41 @@ Le chiffre qui compte le plus reste celui sur test_10s (proche de la taille rée
 
 # Modèle client/serveur via Websocket
 
-<img width="762" height="342" alt="image" src="https://github.com/user-attachments/assets/c67f96af-3b70-4783-a544-b783c797f19d" />
-
-
 ## Client + VAD / Serveur + Transcript
-Mon approche est l'économie de la bande passante pour un flux de 16kHz, mono, float32 = 16000 × 4 octets = 64 KB/s, soit environ 500 Kbps. Sur une connexion normale (fibre, 4G/5G correcte), c'est loin d'être énorme. Cependant si l'utilisateur reste silencieux ne serais-ce que 80% du temps, (cas réaliste dans une conversation), on gaspille effectivement 80% de cette bande passante pour rien. Sur du edge/mobile avec un forfait data limité, ou à grande échelle (des milliers d'utilisateurs simultanés côté serveur), ce n'est plus négligeable — cela devient un vrai coût, réseau et infra.
+Ma première approche a été l'économie de la bande passante pour un flux de 16kHz, mono, float32 = 16000 × 4 octets = 64 KB/s, soit environ 500 Kbps. Sur une connexion normale (fibre, 4G/5G correcte), c'est loin d'être énorme. 
+Cependant si l'utilisateur reste silencieux ne serais-ce que 80% du temps, (cas réaliste dans une conversation), on gaspille effectivement 80% de cette bande passante pour rien. 
+Sur du edge/mobile avec un forfait data limité, ou à grande échelle (des milliers d'utilisateurs simultanés côté serveur), ce n'est plus négligeable — cela devient un vrai coût, réseau et infra.
+
+**Donc mon intuition "ne pas envoyer du silence en continu" semble fondée économiquement, pas juste par prudence.**
+
+## Limitation (Credit to @MelPaume, see Issues section)
+  
+  En revanche cela pose un problème de lenteur le VAD côté client introduit un délai avant l'envoi lui-même : le client doit accumuler assez d'échantillons pour que le VAD ait confiance dans sa décision "c'est de la parole", avant de commencer à transmettre. 
+  On ajoute donc une latence de détection locale en amont, qui vient s'additionner à toute latence réseau et serveur en aval. Alors que dans une approche d'architecture Serveur + VAD, le premier octet audio part immédiatement au moment ou on parles (silence compris), sans attendre de décision — le VAD travaille en parallèle du transit réseau, pas avant.
+
+* Pourquoi cette division du travail a du sens ?
+
+C'est une question de où sont les contraintes de chaque partie :
+
+- Le client a des contraintes de bande passante et de batterie/CPU (mobile notamment) → intérêt à filtrer le silence évident
+- Le serveur a des contraintes de précision et de logique métier → intérêt à garder le contrôle fin sur les décisions qui affectent la qualité de transcription
+
+Dans les fait, dans une optique de service, on aurait en effet tendance a vouloir déplacer la charge de calcule -> le serveur (ce qui a du sens si l'utilisateur a un appareil ordit/téléphone de faible capacité).
+Payant aunsi le coût du silence sur la bande passante pour la précision.
+
+* Compromis possible (Credits to @MelPaume for the suggestion)
+  - **VAD Client mais avec un filtre léger basé sur l'énergie du signal type détéction par amplitude (voir proposition `client_light.py`)**
+  - **VAD Serveur lourd qui décide précisément où couper les segments pour la transcription — parce que c'est lui qui a la puissance de calcul (`serveur_vad_transcript.py`)**
+  
+```
+Client (léger)              Serveur (puissant)
+──────────────────────      ─────────────────────────
+RMS simple                  Silero VAD + Whisper
+(économie bande)            (décision réelle)
+    ↓                            ↓
+Ne pas envoyer              Segment précis
+silence > 3s                Transcription
+    ↓                            ↓
+Économise ─────────→ Envoie ──────→ Traite
+bande passante       chunks utiles   avec qualité
+``` 
