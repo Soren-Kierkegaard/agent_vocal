@@ -6,6 +6,7 @@
 		<th>Status</th>
 		<th>Completion</th>
 		<th>Keywords</th>
+		<th>Next ?</th>
 	</tr>
 	<tr>
 		<td>
@@ -15,13 +16,19 @@
 			Under developpment
 		</td>
 		<td>
-			63%
+			76%
 		</td>
 		<td>
 			<ol>
 				<li>Large language model</li>
 				<li>Voice Activity Detection</li>
 				<li>Whisper</li>			
+			</ol>
+		</td>
+		<td>
+			<ol>
+				<li>Test ngrok</li>
+				<li>Hestion de Session</li>	
 			</ol>
 		</td>
 	</tr>
@@ -319,3 +326,144 @@ silence > 3s                Transcription
 Économise ─────────→ Envoie ──────→ Traite
 bande passante       chunks utiles   avec qualité
 ``` 
+
+# Modèle client/serveur via WebRTC
+
+## Websocket vs WebTRC
+
+WebSocket, c'est un tuyau générique bidirectionnel — il transporte n'importe quoi (texte, bytes bruts), sans rien savoir du contenu. 
+Toute la logique audio (filtrage RMS, buffering, gestion des pertes) est codée à la main, parce que WebSocket ne sait rien de l'audio.
+Il repose principalement sur TCP - Protocole - conçu pour fournir un transfert de données fiable sur un réseau peu fiable. 
+
+WebRTC, c'est un ensemble de protocoles spécifiquement conçus pour le temps réel audio/vidéo, nativement intégré aux navigateurs. Contrairement à Websocket qui transporte l'info via TCP
+WebRTC utilise UDP comme couche de transport, un protocol qui (comme on le sait)  ne garantit ni l'ordre ni la livraison mais qui exactement le compromis qu'on veut pour du live.
+
+TCP se concentre principalement sur la fiabilité du transfert de données. Sa stratégie principale est de retransmettre les données en cas de perte de paquets jusqu'à ce que le récepteur 
+reconnaisse enfin les données. Un mécanisme de temporisation est utilisé pour détecter les paquets perdus et déclencher la retransmission du paquet en fonction de règles de retransmission.
+Si cela se produit de manière répétée, les délais d’attente s’additionnent et le temps de retransmission augmente de manière exponentielle (recul exponentiel algorithm). 
+Ainsi, un seul paquet non reconnu bloquera l’ensemble du transfert de données pendant une longue période. Cela entraîne le stockage de plusieurs segments de données ultérieurs dans
+le tampon d'entrée, que le récepteur ne peut pas transmettre à l'application.
+
+Pour ce cas d'usage mieux vaut un micro-trou dans l'audio qu'un blocage de tout le flux en somme.
+
+Autre avantage, le navigateur applique nativement certain chose codé main: 
+
+
+ * Normalisation du volume automatique (Automatic Gain Control), ce qui règle directement la fluctuation que l'on pouvait observer avec ton seuil RMS statique
+ * Echo cancellation — annule l'écho si le son sort par des haut-parleurs
+ * Noise suppression — réduit le bruit de fond
+
+ => C'est-à-dire que le filtrage grossier codé à la main (calibration RMS, hangover, pré-buffer) est en grande partie déjà géré nativement par le navigateur en WebRTC. La couche "nettoyage du signal brut" devient donc la responsabilité du navigateur plutôt que la mienne.
+
+
+WebRTC ne sait pas comment deux machines se trouvent tout seul — il a besoin d'un canal séparé pour échanger les informations de connexion (offre/réponse SDP, candidats ICE) avant que le flux audio 
+lui-même ne démarre. Ce canal de signaling, ce n'est pas WebRTC — n'importe quel mécanisme fait l'affaire (HTTP classique, WebSocket, même un simple copier-coller). 
+Mon approche utilise une route HTTP toute simple.
+
+Le flux : le client génère une offre SDP (ses capacités : codecs supportés, candidats réseau), l'envoie au serveur via HTTP, le serveur répond avec sa réponse SDP. Une fois cet échange fait, WebRTC prend le relais tout seul pour la négociation ICE et l'établissement du flux audio.
+
+## Note
+
+WebRTC est plus complexe à mettre en place que WebSocket (négociation ICE/SDP, gestion des NAT), et plus dur à débugger (UDP, pas de simple print sur chaque paquet comme avec WebSocket). 
+Mon projet et un projet local client-serveur simple, le gain principal est surtout pédagogique et démonstratif a ce niveau — le vrai bénéfice de WebRTC se voit à l'échelle (beaucoup d'utilisateurs, réseaux hétérogènes, mobilité).
+**C'est une évolution que j'envisage pour une évolution futur**
+
+## Changements
+
+### Côté Serveur
+
+
+```python
+
+resampler = av.AudioResampler(format="s16", layout="mono", rate=16000) # Cet objet convertit une AudioFrame d'un format/taux vers un autre — ici de 48000 Hz vers 16000 Hz, en gardant mono et le format s16
+
+TARGET_CHUNK_SAMPLES = 8000  # ~500ms à 16kHz
+             
+			 
+async def process_audio(track):
+    accumulation_buffer = []
+    accumulated_samples = 0
+
+    while True:
+        try:
+            frame = await track.recv()
+        except Exception:
+            break
+
+        resampled_frames = resampler.resample(frame)
+
+        for resampled_frame in resampled_frames:
+            pcm = resampled_frame.to_ndarray()
+            chunk = pcm.flatten().astype(np.float32) / 32768.0
+
+            accumulation_buffer.append(chunk)
+            accumulated_samples += len(chunk)
+
+            if accumulated_samples >= TARGET_CHUNK_SAMPLES:
+                full_chunk = np.concatenate(accumulation_buffer)
+                try:
+                    audio_queue.put_nowait(full_chunk)
+                except queue.Full:
+                    print("/!\ audio_queue pleine, chunk ignoré")
+
+                accumulation_buffer = []
+                accumulated_samples = 0
+```
+
+* Re-echantilloner: 
+	- A cause de WebRTC `aiortc` délivre des frames selon sa cadence standard de 20ms (`blocksize=960` à 48kHz côté client). Avec `sounddivce` et un blockzise=8000 à 16kHz -> un chunk toutes les 500ms soit 2 appels/seconde à  `audio_queue.put()`. /
+	
+* Re-agréger les trames:
+	En plus re-echantilloner les trame côté serveur il faut aussi re-agrèger les trames pour éviter de saturer le thread VAD, car après resampling à 16kHz, ça donne des chunks /
+	de 320 échantillons, mais surtout toutes les 20ms — soit 50 appels/seconde à `audio_queue.put_nowait()` /
+	Le souci n'est pas la quantité totale de données (le débit audio reste le même en octets/seconde), c'est le coût fixe par appel. Chaque appel à get_speech_timestamps(chunk, vad_model, ...) /
+	a un coût incompressible indépendant de la taille du chunk : conversion en tensor PyTorch, appel du modèle, overhead Python, et j'en passe. /
+	Avec des chunks 25x plus petits mais 25x plus fréquents, ce coût fixe est payé 25x plus souvent — le thread VAD ne traite plus assez vite en proportion, même si le volume audio réel est identique. 
+	C'est un effet classique de traitement par lots trop petits : plus on fragmente, plus l'overhead fixe domine par rapport au travail utile.
+
+* Normalisation /32768.0 : 
+	Le VAD Silero et Whisper attendent des échantillons en float32 normalisés entre -1 et 1 (convention audio standard), alors que `to_ndarray()` sur une frame `s16` donne des entiers entre -32768 et 32767. 
+	Sans cette division, l'amplitude serait 32768x trop grande, ce qui casserait complètement le VAD (qui interpréterait tout comme "signal saturé").
+	
+	
+### La limite des 20ms de WebRTC/OPUS, un paramètre réglable ?
+
+J'ai cherchais a savoir si il était possible de paramétrer la valeur de la cadence. Mais d'après les sources que j'ai trouvé que c'est hardcodé au sein même de la lib.
+Pour une frame de 20ms, ce sont les points d'équilibre bitrate/qualité les plus documentés et testés pour Opus, et le mode hybride (utilisé pour la voix à large bande) ne supporte que 
+des tailles de frame de 10 ou 20ms — 20ms est le standard de facto de l'écosystème WebRTC, pas une limite technique absolue d'Opus (qui accepte en théorie 2.5 à 60ms), mais 
+un choix de convention largement répandu. 
+(https://github.com/discord-jda/JDA/issues/1890) - (https://datatracker.ietf.org/doc/html/rfc6716)
+
+Changer cette cadence nécessiterait de modifier directement le code source d'aiortc (le fichier opus.py de la lib elle-même) - Le point essentiel semble que le gain serait de toute façon marginal 
+puisque le vrai goulot n'est pas là. Le fix qu'on a mis en place plus haut (mettre en place un buffer d'agrégation à 500ms côté serveur, après réception) est la meilleur réponse à cette contrainte
+plutôt que de lutter contre la cadence réseau imposée par WebRTC/Opus ... 
+
+## Côté Client
+
+### MediaStreamTrack — l'interface pour WebRTC
+
+`aiortc` (comme tout WebRTC) ne comprend pas nativement sounddevice ou n'importe quelle source audio arbitraire — il attend un objet qui respecte une interface précise : une classe avec un attribut 
+kind ("audio" ou "video") et une méthode `async def recv()` qui, à chaque appel, retourne une frame audio prête à l'emploi. 
+C'est un pattern adaptateur : on ne changes pas sounddevice, on écrit juste une petite classe qui fait le pont entre "ce que sounddevice produit" et "ce que aiortc attend de lire".
+
+```python
+class MicrophoneTrack(MediaStreamTrack):
+    kind = "audio"
+```
+
+Ces deux lignes déclarent : "je suis une source audio". `aiortc` interroge kind pour savoir comment router ce flux (audio vs vidéo).
+
+```python
+async def recv(self):
+    data = await self._queue.get()
+    frame = AudioFrame(...)
+    ...
+    return frame
+```
+
+`aiortc` appelle `recv()` en boucle, en interne, à un rythme régulier (~toutes les 20ms, la cadence standard WebRTC) — c'est lui qui pilote le rythme. Chaque appel doit retourner la frame suivante, 
+sinon aiortc attend (await self._queue.get() bloque jusqu'à ce qu'une donnée soit disponible.
+
+C'est pour ça qu'il y a un pont thread → async dans ce code : sounddevice capture le micro dans son propre thread (le callback), et remplit une asyncio.Queue via put_nowait 
+(non-bloquant, donc appelable depuis un thread externe sans souci) ; côté recv(), qui lui tourne dans la boucle asyncio d'aiortc, on lit cette même queue avec await. 
+Les deux mondes (thread sounddevice, boucle async aiortc) communiquent uniquement via cette queue partagée.
