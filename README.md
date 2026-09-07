@@ -10,13 +10,13 @@
 	</tr>
 	<tr>
 		<td>
-			Time Series Forecasting with LLMs
+			Voice activity Detection and Transcription APP with LLM 
 		</td>
 		<td>
 			Under developpment
 		</td>
 		<td>
-			76%
+			90%
 		</td>
 		<td>
 			<ol>
@@ -27,8 +27,9 @@
 		</td>
 		<td>
 			<ol>
-				<li>Test ngrok</li>
-				<li>Hestion de Session</li>	
+				<li>Test ngrok [DONE]</li>
+				<li>Gestion de Session [DONE]</li>	
+				<li>Ajouter chat de dialogue (et gestion de fichier)</li>	
 			</ol>
 		</td>
 	</tr>
@@ -364,9 +365,13 @@ Le flux : le client génère une offre SDP (ses capacités : codecs supportés, 
 
 ## Note
 
-WebRTC est plus complexe à mettre en place que WebSocket (négociation ICE/SDP, gestion des NAT), et plus dur à débugger (UDP, pas de simple print sur chaque paquet comme avec WebSocket). 
-Mon projet et un projet local client-serveur simple, le gain principal est surtout pédagogique et démonstratif a ce niveau — le vrai bénéfice de WebRTC se voit à l'échelle (beaucoup d'utilisateurs, réseaux hétérogènes, mobilité).
-**C'est une évolution que j'envisage pour une évolution futur**
+WebRTC étant plus complexe à mettre en place que WebSocket (négociation ICE/SDP, gestion des NAT), et plus dur à débugger (UDP, pas de simple print sur chaque paquet comme avec WebSocket). 
+
+Comme le vrai bénéfice de WebRTC se voit à l'échelle (beaucoup d'utilisateurs, réseaux hétérogènes, mobilité) et afin de simuler le plus possible un contexte réel tout en restant sur une projet 
+et une architecture modeste - cette partie utilisera **Ngrok** (https://ngrok.com) qui permet d'expose un serveur local derrière une URL publique temporaire, ce qui permet de tester une vraie traversée NAT/Internet 
+au lieu d'un localhost où client et serveur sont sur la même machine (donc ICE trouve la route la plus triviale possible, sans jamais tester STUN/TURN pour de vrai).
+
+**Le gain principal est surtout pédagogique et démonstratif a ce niveau.**
 
 ## Changements
 
@@ -467,3 +472,75 @@ sinon aiortc attend (await self._queue.get() bloque jusqu'à ce qu'une donnée s
 C'est pour ça qu'il y a un pont thread → async dans ce code : sounddevice capture le micro dans son propre thread (le callback), et remplit une asyncio.Queue via put_nowait 
 (non-bloquant, donc appelable depuis un thread externe sans souci) ; côté recv(), qui lui tourne dans la boucle asyncio d'aiortc, on lit cette même queue avec await. 
 Les deux mondes (thread sounddevice, boucle async aiortc) communiquent uniquement via cette queue partagée.
+
+### Limitation
+
+Cette première version ne gère pas les connexions multiple proprement, les ressources Queues et Thread sont partagé ansi que les modèles eux-mêmes (whisper_model, vad_model).
+
+Pour corriger cela nous avons aussi écrit une version avec gestion de Session.
+
+## WebTRC avec gestion de Session.
+
+Comme pour la version WebRTC sans Session le projet utilise **Ngrok** qui permet d'expose un serveur local derrière une URL publique temporaire, ce qui permet de tester une vraie traversée NAT/Internet 
+au lieu d'un localhost où client et serveur sont sur la même machine (donc ICE trouve la route la plus triviale possible, sans jamais tester STUN/TURN pour de vrai).
+
+En résumer, cela nous permet de tester:
+
+ - Le ICE (Interactive Connectivity Establishment) en conditions réelles : voir dans les logs aiortc quels candidats sont réellement utilisés (IP locale vs publique vs relais).
+ - Plusieurs clients simultanés : Test de scalabilité.
+ - Jitter réel : contrairement à localhost où le réseau est quasi parfait, une vraie connexion Internet (même bonne) introduira du jitter mesurable, l'occasion de vérifier concrètement que notre jitter buffer fait son travail.
+ 
+Nous introduisons une classe Session afin de remplacer les Queues et thread globaux chaque connexion obtient son propre jeu complet et isolé des autres.
+```python
+ class Session:
+
+    '''
+        Au lieu de queues et threads globaux, chaque connexion obtient son propre jeu complet et isolé des autres, 
+        avec un cycle de vie propre (création à la connexion, nettoyage à la déconnexion).
+    '''
+    
+    def __init__(self, session_id):
+        
+        self.id = session_id
+        self.audio_queue      = queue.Queue(maxsize=20)
+        self.transcribe_queue = queue.Queue(maxsize=10)
+        self.display_queue    = queue.Queue(maxsize=50)
+        self.stop_event = threading.Event()
+
+        self.vad_thread = threading.Thread(
+            target=voice_activity_thread,
+            args=(self.stop_event, self.audio_queue, self.transcribe_queue),
+            daemon=True)
+        
+        self.transcription_thread = threading.Thread(
+            target=transcription_thread,
+            args=(self.stop_event, self.transcribe_queue, self.display_queue),
+            daemon=True)
+        
+        self.vad_thread.start()
+        self.transcription_thread.start()
+        print(f"[Session {session_id[:8]}] Threads démarrés")
+
+    def stop(self):
+        self.stop_event.set()
+        self.vad_thread.join(timeout=2)
+        self.transcription_thread.join(timeout=5)
+        print(f"[Session {self.id[:8]}] Threads arrêtés")
+```
+ 
+Et ajoutons une variable globale de gestion de session.
+
+```python
+sessions: dict[str, Session] = {}
+```
+
+Cela engendre quelques modification au niveau des fonctions `voice_activity_thread` et `transcription_thread` qui prennent désormais des params `Queue.queue`.
+
+### Limitation(s) & amélioration(s)
+
+Comme mentionné plus haut les modèles eux-mêmes (whisper_model, vad_model) restent globaux et partagés entre toutes les sessions seuls les threads et les queues sont dupliqués par session. 
+
+C'est un compromis volontaire: Pour des question de ressource personnel charger un modèle Whisper par client (plusieurs centaines de Mo à quelques Go en mémoire selon la taille) ne scalerait pas du tout.
+
+J'ai bien conscience que le vrai enjeu de production à ce niveau serait un pool de workers partageant un nombre limité d'instances de modèle entre toutes les sessions actives (plutôt que 1 thread dédié par session, potentiellement des dizaines simultanées).
+C'est une piste d'amélioration mais **ne disposant pas pour l'instant de ressources matériel suffisante** c'est une piste pour .... plus tard.
