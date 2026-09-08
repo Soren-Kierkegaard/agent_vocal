@@ -61,7 +61,7 @@ def test_connection():
         else:
             print(f"Connection to {WHISPER_SERVER_URL} Ok !")
             
-def transcription_thread(stop_event: threading.Event, transcribe_queue: queue.Queue, display_queue: queue.Queue):
+def transcription_thread(stop_event: threading.Event, transcribe_queue: queue.Queue, loop):
 
     '''
         Transcription textuel de l'audio détecté
@@ -93,7 +93,8 @@ def transcription_thread(stop_event: threading.Event, transcribe_queue: queue.Qu
             response.raise_for_status()
             text = response.json().get("text", "").strip()
             if text:
-                display_queue.put(text)
+                # display_queue.put(text)
+                loop.call_soon_threadsafe(session.display_queue.put_nowait, text)
         except requests.RequestException as e:
             print(f"!! [Transcription] Erreur serveur whisper.cpp: {e}")
 
@@ -182,12 +183,13 @@ class Session:
         avec un cycle de vie propre (création à la connexion, nettoyage à la déconnexion).
     '''
     
-    def __init__(self, session_id):
+    def __init__(self, session_id, loop):
         
         self.id = session_id
+        self.loop = loop # <-- loop session
         self.audio_queue      = queue.Queue(maxsize=20)
         self.transcribe_queue = queue.Queue(maxsize=10)
-        self.display_queue    = queue.Queue(maxsize=50)
+        self.display_queue    = asyncio.Queue(maxsize=50) # <-- asyncio.Queue instead of queue.Queue
         self.stop_event = threading.Event()
 
         self.vad_thread = threading.Thread(
@@ -197,7 +199,7 @@ class Session:
         
         self.transcription_thread = threading.Thread(
             target=transcription_thread,
-            args=(self.stop_event, self.transcribe_queue, self.display_queue),
+            args=(self.stop_event, self.transcribe_queue, self.loop),
             daemon=True)
         
         self.vad_thread.start()
@@ -235,7 +237,8 @@ async def offer(request):
 
     # NEw Session
     session_id = str(uuid.uuid4())
-    session = Session(session_id)
+    loop = asyncio.get_event_loop()
+    session = Session(session_id, loop)
     sessions[session_id] = session
     pcs[pc] = session_id
     #pcs.add(pc)
@@ -267,10 +270,9 @@ async def offer(request):
     #fin
 
     async def send_transcriptions(channel, session):
-        loop = asyncio.get_event_loop()
         while True:
-            text = await loop.run_in_executor(None, session.display_queue.get)
-            if channel.readyState == "open":                         
+            text = await session.display_queue.get()  # <-- natively async, not blocking the thread
+            if channel.readyState == "open":
                 channel.send(text)
     #fin
 

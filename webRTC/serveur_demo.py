@@ -230,7 +230,10 @@ async def offer(request):
         async def send_transcriptions(): # <--------------------------------\
             loop = asyncio.get_event_loop() #                               |
             while True: #                                                   |
-                text = await loop.run_in_executor(None, display_queue.get)# |
+                text = await loop.run_in_executor(None, #                   |
+                display_queue.get, #                                        |
+                True, #                                                     |
+                1) # # get(block=True, timeout=1)                           |
                 if channel.readyState == "open": #                          |
                     channel.send(text) #                                    |
         #fin                                                                |
